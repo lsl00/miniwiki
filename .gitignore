@@ -1,0 +1,9 @@
+/data/
+/miniwiki
+/dist/
+/.gopath/
+/.gocache/
+/.gotmp/
+/.smoke*
+/.tmpmod/
+vendor

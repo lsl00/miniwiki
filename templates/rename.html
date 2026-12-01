@@ -1,0 +1,19 @@
+{{define "content"}}
+<div class="page">
+  <h1>重命名</h1>
+  <p class="meta">当前：{{.ID}}.md</p>
+  {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+  <form class="new-form" method="post" action="/rename">
+    <input type="hidden" name="p" value="{{.ID}}">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label for="rename-path">新路径（修改目录即移动页面；不需要 .md）</label>
+    <input id="rename-path" name="to" value="{{.To}}" required autocomplete="off" autofocus>
+    <button class="btn primary" type="submit">重命名</button>
+    <a class="btn" href="/view/{{.ID}}">取消</a>
+  </form>
+  <p class="hint">
+    保存后会移动磁盘上的文件，并自动更新所有指向此页面的 WikiLink 和 Markdown 链接；
+    代码块与行内代码中的文字不会被修改。重命名只改路径，不修改一级标题。
+  </p>
+</div>
+{{end}}

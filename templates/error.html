@@ -1,0 +1,10 @@
+{{define "content"}}
+<div class="page error-page">
+  <p class="code">{{.Code}}</p>
+  <h1>{{.Msg}}</h1>
+  <p class="actions">
+    <a class="btn" href="/">返回首页</a>
+    {{if .Create}}<a class="btn primary" href="{{.Create}}">创建此页面</a>{{end}}
+  </p>
+</div>
+{{end}}

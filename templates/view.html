@@ -1,0 +1,35 @@
+{{define "content"}}
+<article class="page view-page">
+  <header class="page-head">
+    <div>
+      <h1>{{.Page.Title}}</h1>
+      <p class="meta">{{.Page.ID}}.md · {{.Page.Size}} 字节 · 更新于 {{fmtTime .Page.Mod}}</p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/edit/{{.Page.ID}}">编辑</a>
+      <a class="btn" href="/rename/{{.Page.ID}}">重命名</a>
+      <form method="post" action="/delete" data-confirm="确定删除此页面？该操作会从磁盘移除文件。">
+        <input type="hidden" name="p" value="{{.Page.ID}}">
+        <input type="hidden" name="_csrf" value="{{.CSRF}}">
+        <button class="btn danger" type="submit">删除</button>
+      </form>
+    </div>
+  </header>
+  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+  <div class="page-columns">
+    <div class="page-main">
+      <div class="markdown-body">{{.HTML}}</div>
+      {{if .Backlinks}}
+      <section class="backlinks">
+        <h2>反向链接（{{len .Backlinks}}）</h2>
+        <ul>{{range .Backlinks}}<li><a href="/view/{{.ID}}">{{.Title}}</a></li>{{end}}</ul>
+      </section>
+      {{end}}
+    </div>
+    <aside class="toc-rail" id="toc-rail" hidden>
+      <div class="toc-title">目录</div>
+      <nav class="toc" id="toc" aria-label="文章目录"></nav>
+    </aside>
+  </div>
+</article>
+{{end}}

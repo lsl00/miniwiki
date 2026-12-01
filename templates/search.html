@@ -1,0 +1,22 @@
+{{define "content"}}
+<div class="page">
+  <h1>搜索</h1>
+  <form class="search search-inline" action="/search" method="get" role="search">
+    <input type="search" name="q" value="{{.QLabel}}" placeholder="标题或正文关键词" aria-label="搜索关键词" autofocus>
+    <button class="btn" type="submit">搜索</button>
+  </form>
+  {{if .QLabel}}
+    <p class="meta">“{{.QLabel}}” 找到 {{len .Hits}} 个结果</p>
+    <ul class="results">
+      {{range .Hits}}
+      <li>
+        <a class="result-title" href="/view/{{.ID}}">{{.Title}}</a>
+        <div class="snippet">{{range .Parts}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</div>
+      </li>
+      {{else}}
+      <li class="empty">没有匹配的内容。</li>
+      {{end}}
+    </ul>
+  {{end}}
+</div>
+{{end}}
