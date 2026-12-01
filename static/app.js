@@ -201,15 +201,19 @@
   const splitWiki = (raw) => {
     let ref = String(raw || "").trim();
     let label = "";
+    let frag = "";
     const bar = ref.indexOf("|");
     if (bar >= 0) {
       label = ref.slice(bar + 1).trim();
       ref = ref.slice(0, bar).trim();
     }
     const hash = ref.indexOf("#");
-    if (hash >= 0) ref = ref.slice(0, hash).trim();
+    if (hash >= 0) {
+      frag = ref.slice(hash + 1).trim();
+      ref = ref.slice(0, hash).trim();
+    }
     if (!label) label = ref;
-    return { ref, label };
+    return { ref, label, frag };
   };
 
   const resolveWiki = (from, rawRef) => {
@@ -241,10 +245,10 @@
       return undefined;
     },
     renderer(token) {
-      const { ref, label } = splitWiki(token.ref);
+      const { ref, label, frag } = splitWiki(token.ref);
       if (!ref) return esc(token.raw);
       const id = resolveWiki(pageID, ref);
-      if (id) return `<a href="${esc(pageHref(id, ""))}">${esc(label)}</a>`;
+      if (id) return `<a href="${esc(pageHref(id, frag))}">${esc(label)}</a>`;
       return `<a class="missing" href="${esc(editHref(guessID(pageID, ref)))}">${esc(label)}</a>`;
     },
   };

@@ -24,27 +24,34 @@ var refParser = goldmark.New(
 	),
 ).Parser()
 
-// splitWikiTarget 解析 [[目标|别名]]，同时去掉 #锚点。
-func splitWikiTarget(raw string) (ref, label string, ok bool) {
+// splitWiki 解析 [[目标#锚点|别名]]；ref 已去掉锚点，frag 为锚点文本。
+func splitWiki(raw string) (ref, label, frag string, ok bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	ref = raw
-	if i := strings.Index(raw, "|"); i >= 0 {
+	if i := strings.IndexByte(raw, '|'); i >= 0 {
 		ref = strings.TrimSpace(raw[:i])
 		label = strings.TrimSpace(raw[i+1:])
 	}
-	if j := strings.Index(ref, "#"); j >= 0 {
+	if j := strings.IndexByte(ref, '#'); j >= 0 {
+		frag = strings.TrimSpace(ref[j+1:])
 		ref = strings.TrimSpace(ref[:j])
 	}
 	if ref == "" {
-		return "", "", false
+		return "", "", "", false
 	}
 	if label == "" {
 		label = ref
 	}
-	return ref, label, true
+	return ref, label, frag, true
+}
+
+// splitWikiTarget 保持旧接口：只关心目标与别名。
+func splitWikiTarget(raw string) (ref, label string, ok bool) {
+	ref, label, _, ok = splitWiki(raw)
+	return
 }
 
 // wikiRef 读取 wikiParser 在链接节点上留下的原始目标。
@@ -266,7 +273,7 @@ func (p *wikiParser) Parse(parent ast.Node, block text.Reader, pc parser.Context
 	if bytes.ContainsAny(raw, "[]") {
 		return nil
 	}
-	ref, label, ok := splitWikiTarget(string(raw))
+	ref, label, frag, ok := splitWiki(string(raw))
 	if !ok {
 		return nil
 	}
@@ -276,7 +283,7 @@ func (p *wikiParser) Parse(parent ast.Node, block text.Reader, pc parser.Context
 	}
 	if p.lr != nil {
 		if id, found := p.lr.wikiTarget(p.lr.current, ref); found {
-			link.Destination = []byte(pageHref(id, ""))
+			link.Destination = []byte(pageHref(id, frag))
 		} else {
 			link.Destination = []byte(editHref(guessedID(p.lr.current, ref)))
 			link.SetAttributeString("class", []byte("missing"))

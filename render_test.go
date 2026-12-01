@@ -19,15 +19,24 @@ func renderFor(t *testing.T, current, src string, ids ...string) string {
 }
 
 func TestWikiLinks(t *testing.T) {
-	html := renderFor(t, "notes/a", `链接 [[target]]，别名 [[target|显示文字]]，缺失 [[missing]]。`, "notes/a", "target")
+	html := renderFor(t, "notes/a", `链接 [[target]]，别名 [[target|显示文字]]，锚点 [[target#sec]]，锚点别名 [[target#sec|锚点文字]]，缺失 [[missing]]。`, "notes/a", "target")
 	for _, want := range []string{
 		`<a href="/view/target">target</a>`,
 		`<a href="/view/target">显示文字</a>`,
+		`<a href="/view/target#sec">target</a>`,
+		`<a href="/view/target#sec">锚点文字</a>`,
 		`<a href="/edit/notes/missing" class="missing">missing</a>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("缺少 %s\n输出: %s", want, html)
 		}
+	}
+
+	// 中文锚点需要 URL 编码，且保留在链接目标上
+	anchor := renderFor(t, "notes/a", "[[target#小节]]", "notes/a", "target")
+	wantAnchor := `<a href="` + pageHref("target", "小节") + `">target</a>`
+	if !strings.Contains(anchor, wantAnchor) {
+		t.Errorf("中文锚点未保留: %s", anchor)
 	}
 
 	// 代码中的 [[...]] 不应被转换
@@ -96,6 +105,28 @@ func TestMarkdownFeatures(t *testing.T) {
 	for _, want := range []string{"<table>", "<del>", `type="checkbox"`, `id="`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("缺少 %s: %s", want, html)
+		}
+	}
+}
+
+func TestSplitWiki(t *testing.T) {
+	cases := []struct {
+		in, ref, label, frag string
+		ok                   bool
+	}{
+		{"A", "A", "A", "", true},
+		{"A#sec", "A", "A", "sec", true},
+		{"A#sec|B", "A", "B", "sec", true},
+		{"A|B#sec", "A", "B#sec", "", true},
+		{" A # sec | B ", "A", "B", "sec", true},
+		{"A#", "A", "A", "", true},
+		{"#sec", "", "", "", false},
+	}
+	for _, c := range cases {
+		ref, label, frag, ok := splitWiki(c.in)
+		if ok != c.ok || ref != c.ref || label != c.label || frag != c.frag {
+			t.Errorf("splitWiki(%q) = (%q,%q,%q,%v), want (%q,%q,%q,%v)",
+				c.in, ref, label, frag, ok, c.ref, c.label, c.frag, c.ok)
 		}
 	}
 }
