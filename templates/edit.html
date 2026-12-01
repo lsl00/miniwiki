@@ -17,6 +17,33 @@
           <span>Markdown</span>
           <label class="upload-label">上传附件<input type="file" id="file-input" multiple hidden></label>
         </div>
+        <div class="md-toolbar" id="md-toolbar" role="toolbar" aria-label="Markdown 格式">
+          <button type="button" class="md-btn" data-md="h2" title="二级标题">H2</button>
+          <button type="button" class="md-btn" data-md="bold" title="加粗 (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="md-btn" data-md="italic" title="斜体 (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="md-btn" data-md="strike" title="删除线"><s>S</s></button>
+          <button type="button" class="md-btn" data-md="code" title="行内代码">&lt;/&gt;</button>
+          <button type="button" class="md-btn" data-md="codeblock" title="代码块">代码块</button>
+          <button type="button" class="md-btn" data-md="link" title="链接 (Ctrl+K)">链接</button>
+          <button type="button" class="md-btn" data-md="image" title="图片 / 附件">图片</button>
+          <span class="md-sep" aria-hidden="true"></span>
+          <button type="button" class="md-btn" data-md="ul" title="无序列表">• 列表</button>
+          <button type="button" class="md-btn" data-md="ol" title="有序列表">1. 列表</button>
+          <button type="button" class="md-btn" data-md="task" title="任务列表">☐ 任务</button>
+          <button type="button" class="md-btn" data-md="quote" title="引用">&gt; 引用</button>
+          <button type="button" class="md-btn" data-md="table" title="插入表格">表格</button>
+          <button type="button" class="md-btn" data-md="hr" title="分隔线">—</button>
+        </div>
+        <div class="table-tools" id="table-tools" hidden>
+          <span class="table-label">表格</span>
+          <button type="button" data-table="row-after" title="在下方插入行">+行↓</button>
+          <button type="button" data-table="row-before" title="在上方插入行">+行↑</button>
+          <button type="button" data-table="col-right" title="在右侧插入列">+列→</button>
+          <button type="button" data-table="col-left" title="在左侧插入列">+列←</button>
+          <button type="button" data-table="row-delete" title="删除当前行">−行</button>
+          <button type="button" data-table="col-delete" title="删除当前列">−列</button>
+          <button type="button" data-table="align" title="切换当前列对齐方式">对齐</button>
+        </div>
         <textarea id="content" name="content" spellcheck="false" autocomplete="off">{{.Content}}</textarea>
       </div>
       <div class="pane">

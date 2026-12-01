@@ -74,6 +74,8 @@
   const ta = $("#content");
   const preview = $("#preview");
   const uploadInput = $("#file-input");
+  const toolbar = $("#md-toolbar");
+  const tableTools = $("#table-tools");
   const pageID = form.dataset.page || "";
   let dirty = false;
   let timer = 0;
@@ -302,13 +304,470 @@
     timer = setTimeout(renderPreview, 150);
   };
 
+  // ---------- 编辑命令 ----------
+  const replaceRange = (text, start, end) => {
+    ta.focus();
+    ta.setSelectionRange(start, end);
+    let done = false;
+    try {
+      done = document.execCommand("insertText", false, text);
+    } catch (e) {
+      done = false;
+    }
+    if (!done) {
+      ta.setRangeText(text, start, end, "end");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    dirty = true;
+    schedule();
+  };
+
+  const selectedLineRange = () => {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const start = ta.value.lastIndexOf("\n", s - 1) + 1;
+    let end = ta.value.indexOf("\n", e);
+    if (end < 0) end = ta.value.length;
+    if (e > s && ta.value[e - 1] === "\n") end = e - 1;
+    return { start, end, s, e, hadSel: s !== e };
+  };
+
+  const toggleLines = (re, prefix, numbered) => {
+    const r = selectedLineRange();
+    const lines = ta.value.slice(r.start, r.end).split("\n");
+    const all = lines.every((line) => re.test(line));
+    const out = lines
+      .map((line, i) => {
+        if (all) return line.replace(re, "$1");
+        if (re.test(line)) return line;
+        return line.replace(/^(\s*)/, (m, indent) => indent + (numbered ? i + 1 + ". " : prefix));
+      })
+      .join("\n");
+    replaceRange(out, r.start, r.end);
+    if (r.hadSel) ta.setSelectionRange(r.start, r.start + out.length);
+    else ta.setSelectionRange(r.start + out.length, r.start + out.length);
+  };
+
+  const toggleHeading = () => {
+    const r = selectedLineRange();
+    const lines = ta.value.slice(r.start, r.end).split("\n");
+    const all = lines.every((line) => /^\s*##\s+/.test(line));
+    const out = lines
+      .map((line) => {
+        if (all) return line.replace(/^(\s*)##\s+/, "$1");
+        const h = line.match(/^(\s*)#{1,6}\s+/);
+        if (h) return h[1] + "## " + line.slice(h[0].length);
+        return line.replace(/^(\s*)/, "$1## ");
+      })
+      .join("\n");
+    replaceRange(out, r.start, r.end);
+    if (r.hadSel) ta.setSelectionRange(r.start, r.start + out.length);
+    else ta.setSelectionRange(r.start + out.length, r.start + out.length);
+  };
+
+  const wrapSelection = (before, after, placeholder) => {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e);
+    const body = sel || placeholder || "";
+    replaceRange(before + body + after, s, e);
+    const start = s + before.length;
+    ta.setSelectionRange(start, start + body.length);
+  };
+
+  const insertLink = () => {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e);
+    if (sel) {
+      replaceRange("[" + sel + "](url)", s, e);
+      const start = s + sel.length + 3;
+      ta.setSelectionRange(start, start + 3);
+    } else {
+      replaceRange("[链接文字](url)", s, e);
+      ta.setSelectionRange(s + 1, s + 5);
+    }
+  };
+
+  const blankBefore = (pos) => {
+    const pre = ta.value.slice(0, pos);
+    return pre === "" ? "" : pre.endsWith("\n\n") ? "" : pre.endsWith("\n") ? "\n" : "\n\n";
+  };
+
+  const insertCodeBlock = () => {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e);
+    const before = s === 0 || ta.value[s - 1] === "\n" ? "" : "\n";
+    const after = e >= ta.value.length || ta.value[e] === "\n" ? "" : "\n";
+    replaceRange(before + "```\n" + sel + "\n```" + after, s, e);
+    const start = s + before.length + 4;
+    ta.setSelectionRange(start, start + sel.length);
+  };
+
+  const insertTable = () => {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const before = blankBefore(s);
+    const after = ta.value[e] === "\n" || e >= ta.value.length ? "" : "\n";
+    const skeleton = "| 列 1 | 列 2 |\n| --- | --- |\n|  |  |";
+    replaceRange(before + skeleton + after, s, e);
+    const at = ta.value.indexOf("列 1", s + before.length);
+    ta.setSelectionRange(at, at + 3);
+  };
+
+  const insertHr = () => {
+    const s = ta.selectionStart;
+    const before = blankBefore(s);
+    replaceRange(before + "---\n", s, ta.selectionEnd);
+    const pos = s + before.length + 4;
+    ta.setSelectionRange(pos, pos);
+  };
+
+  const indentLines = (outdent) => {
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const start = ta.value.lastIndexOf("\n", s - 1) + 1;
+    let end = ta.value.indexOf("\n", e);
+    if (end < 0) end = ta.value.length;
+    if (e > s && ta.value[e - 1] === "\n") end = e - 1;
+    const out = ta.value
+      .slice(start, end)
+      .split("\n")
+      .map((line) => (outdent ? line.replace(/^ {1,2}/, "") : "  " + line))
+      .join("\n");
+    replaceRange(out, start, end);
+    if (s === e) {
+      const pos = Math.max(start, Math.min(start + out.length, s + out.length - (end - start)));
+      ta.setSelectionRange(pos, pos);
+    } else {
+      ta.setSelectionRange(start, start + out.length);
+    }
+  };
+
+  // ---------- 表格工具 ----------
+  const textLines = () => {
+    const out = [];
+    const v = ta.value;
+    let p = 0;
+    while (true) {
+      const e = v.indexOf("\n", p);
+      if (e < 0) {
+        out.push({ start: p, end: v.length, text: v.slice(p) });
+        break;
+      }
+      out.push({ start: p, end: e, text: v.slice(p, e) });
+      p = e + 1;
+    }
+    return out;
+  };
+
+  const isTableLine = (s) => s.includes("|") && s.trim() !== "";
+  const isSeparator = (s) => {
+    const t = s.trim();
+    return t.includes("|") && t.includes("-") && /^\|?[\s:|-]+\|?$/.test(t);
+  };
+
+  const cellSpans = (text) => {
+    const pipes = [];
+    let esc = false;
+    let code = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (ch === "\\") {
+        esc = true;
+        continue;
+      }
+      if (ch === "`") {
+        code = !code;
+        continue;
+      }
+      if (ch === "|" && !code) pipes.push(i);
+    }
+    const lead = /^\s*\|/.test(text);
+    const trail = /\|\s*$/.test(text);
+    const start = lead && pipes.length ? pipes[0] + 1 : 0;
+    const raw = [];
+    let prev = start;
+    for (const p of pipes) {
+      if (p < start) continue;
+      if (p > prev) raw.push([prev, p]);
+      prev = p + 1;
+    }
+    if (!trail) raw.push([prev, text.length]);
+    const spans = raw.map(([s, e]) => {
+      while (s < e && /\s/.test(text[s])) s++;
+      while (e > s && /\s/.test(text[e - 1])) e--;
+      return [s, e];
+    });
+    return { lead, trail, pipes, raw, spans };
+  };
+
+  const splitCells = (text) => {
+    const { lead, trail, raw } = cellSpans(text);
+    return { cells: raw.map(([s, e]) => text.slice(s, e).trim()), lead, trail };
+  };
+
+  const lineAt = (pos) => {
+    const v = ta.value;
+    const start = v.lastIndexOf("\n", pos - 1) + 1;
+    let end = v.indexOf("\n", pos);
+    if (end < 0) end = v.length;
+    return { start, end, text: v.slice(start, end) };
+  };
+
+  const tableAt = (pos) => {
+    // 普通段落里键入时不做全量分行。
+    if (!lineAt(pos).text.includes("|")) return null;
+    const lines = textLines();
+    let li = 0;
+    while (li < lines.length - 1 && pos > lines[li].end) li++;
+    const line = lines[li];
+    if (!line.text.includes("|")) return null;
+    let top = li;
+    let bot = li;
+    while (top > 0 && isTableLine(lines[top - 1].text)) top--;
+    while (bot + 1 < lines.length && isTableLine(lines[bot + 1].text)) bot++;
+    const block = lines.slice(top, bot + 1);
+    const sepRel = block.findIndex((l) => isSeparator(l.text));
+    if (sepRel < 1) return null;
+    const ncols = splitCells(block[sepRel - 1].text).cells.length;
+    if (ncols < 1) return null;
+    const info = { lines, top, bot, sep: top + sepRel, row: li - top, ncols };
+    const { spans } = cellSpans(line.text);
+    const rel = pos - line.start;
+    let col = 0;
+    for (let i = 0; i < spans.length; i++) {
+      if (spans[i][0] <= rel) col = i;
+    }
+    info.col = Math.max(0, Math.min(col, ncols - 1));
+    info.spans = spans;
+    return info;
+  };
+
+  const rebuildRow = (text, cells, lead, trail) => {
+    const indent = (text.match(/^\s*/) || [""])[0];
+    let out = cells.map((c) => c.trim()).join(" | ");
+    if (lead) out = "| " + out;
+    if (trail) out += " |";
+    return indent + out;
+  };
+
+  const replaceTable = (info, newLines, lineIdx, col) => {
+    const start = info.lines[info.top].start;
+    const end = info.lines[info.bot].end;
+    replaceRange(newLines.join("\n"), start, end);
+    let off = start;
+    for (let i = 0; i < lineIdx; i++) off += newLines[i].length + 1;
+    const line = newLines[Math.min(lineIdx, newLines.length - 1)] || "";
+    const { spans } = cellSpans(line);
+    const span = spans[Math.min(col, spans.length - 1)] || [0, 0];
+    ta.setSelectionRange(off + span[0], off + span[1]);
+    refreshTableTools();
+  };
+
+  const addTableRow = (info, after) => {
+    const sepRel = info.sep - info.top;
+    let at;
+    if (info.row <= sepRel) at = sepRel + 1;
+    else at = after ? info.row + 1 : info.row;
+    const { lead, trail } = cellSpans(info.lines[info.sep].text);
+    const indent = (info.lines[info.top].text.match(/^\s*/) || [""])[0];
+    let row = Array(info.ncols).fill("").join(" | ");
+    if (lead) row = "| " + row;
+    if (trail) row += " |";
+    const newLines = info.lines.slice(info.top, info.bot + 1).map((l) => l.text);
+    newLines.splice(at, 0, indent + row);
+    replaceTable(info, newLines, at, 0);
+  };
+
+  const deleteTableRow = (info) => {
+    const sepRel = info.sep - info.top;
+    if (info.row <= sepRel) return;
+    const newLines = info.lines.slice(info.top, info.bot + 1).map((l) => l.text);
+    newLines.splice(info.row, 1);
+    replaceTable(info, newLines, Math.min(info.row, newLines.length - 1), 0);
+  };
+
+  const addTableCol = (info, side) => {
+    const at = side === "left" ? info.col : info.col + 1;
+    const newLines = [];
+    for (let i = info.top; i <= info.bot; i++) {
+      const text = info.lines[i].text;
+      const { cells, lead, trail } = splitCells(text);
+      while (cells.length < info.ncols) cells.push("");
+      cells.splice(at, 0, i === info.sep ? "---" : "");
+      newLines.push(rebuildRow(text, cells, lead, trail));
+    }
+    replaceTable(info, newLines, info.row, at);
+  };
+
+  const deleteTableCol = (info) => {
+    if (info.ncols <= 1) return;
+    const newLines = [];
+    for (let i = info.top; i <= info.bot; i++) {
+      const text = info.lines[i].text;
+      const { cells, lead, trail } = splitCells(text);
+      while (cells.length < info.ncols) cells.push("");
+      cells.splice(info.col, 1);
+      newLines.push(rebuildRow(text, cells, lead, trail));
+    }
+    replaceTable(info, newLines, info.row, Math.min(info.col, info.ncols - 2));
+  };
+
+  const cycleAlign = (info) => {
+    const text = info.lines[info.sep].text;
+    const { cells, lead, trail } = splitCells(text);
+    while (cells.length < info.ncols) cells.push("---");
+    const cur = cells[info.col].trim();
+    let next;
+    if (cur.startsWith(":") && cur.endsWith(":")) next = "---:";
+    else if (cur.endsWith(":")) next = "---";
+    else if (cur.startsWith(":")) next = ":---:";
+    else next = ":---";
+    cells[info.col] = next;
+    const newLines = info.lines.slice(info.top, info.bot + 1).map((l) => l.text);
+    newLines[info.sep - info.top] = rebuildRow(text, cells, lead, trail);
+    replaceTable(info, newLines, info.row, info.col);
+  };
+
+  const selectCell = (info, lineIdx, col) => {
+    const line = info.lines[lineIdx];
+    if (!line) return;
+    const { spans } = cellSpans(line.text);
+    if (!spans.length) return;
+    const span = spans[Math.max(0, Math.min(col, spans.length - 1))];
+    ta.setSelectionRange(line.start + span[0], line.start + span[1]);
+  };
+
+  const tableTab = (info, back) => {
+    const sepRel = info.sep - info.top;
+    const lastRow = info.bot - info.top;
+    const row = info.row;
+    const col = info.col;
+    if (!back) {
+      if (col < info.spans.length - 1) {
+        selectCell(info, info.top + row, col + 1);
+      } else {
+        let next = row + 1;
+        if (next === sepRel) next++;
+        if (next <= lastRow && next !== sepRel) selectCell(info, info.top + next, 0);
+        else addTableRow(info, true);
+      }
+    } else if (col > 0) {
+      selectCell(info, info.top + row, col - 1);
+    } else if (row > sepRel) {
+      let prev = row - 1;
+      if (prev === sepRel) prev--;
+      if (prev >= 0) selectCell(info, info.top + prev, Number.MAX_SAFE_INTEGER);
+    }
+    refreshTableTools();
+  };
+
+  const continueList = () => {
+    const s = ta.selectionStart;
+    if (s !== ta.selectionEnd) return false;
+    const start = ta.value.lastIndexOf("\n", s - 1) + 1;
+    const end = ta.value.indexOf("\n", s);
+    const line = ta.value.slice(start, end < 0 ? ta.value.length : end);
+    const m = line.match(/^(\s*)([-*+] \[[ xX]\] |[-*+] |\d+\. |> )/);
+    if (!m) return false;
+    if (line.slice(s - start).trim() !== "") return false;
+    if (line.slice(m[0].length).trim() === "") {
+      const lineEnd = end < 0 ? ta.value.length : end;
+      replaceRange("\n", start, lineEnd);
+      const pos = start + 1;
+      ta.setSelectionRange(pos, pos);
+      return true;
+    }
+    let marker = m[2];
+    if (/^\d+\./.test(marker)) marker = parseInt(marker, 10) + 1 + ". ";
+    else if (/^[-*+] \[/.test(marker)) marker = "- [ ] ";
+    const insert = "\n" + m[1] + marker;
+    replaceRange(insert, s, s);
+    const pos = s + insert.length;
+    ta.setSelectionRange(pos, pos);
+    return true;
+  };
+
+  const refreshTableTools = () => {
+    if (!tableTools) return;
+    const info = tableAt(ta.selectionStart);
+    tableTools.hidden = !info;
+    if (!info) return;
+    const sepRel = info.sep - info.top;
+    const set = (name, disabled) => {
+      const btn = tableTools.querySelector('[data-table="' + name + '"]');
+      if (btn) btn.disabled = disabled;
+    };
+    set("row-delete", info.row <= sepRel);
+    set("row-before", info.row <= sepRel);
+    set("col-delete", info.ncols <= 1);
+  };
+
+  const format = (action) => {
+    switch (action) {
+      case "h2":
+        toggleHeading();
+        break;
+      case "bold":
+        wrapSelection("**", "**", "");
+        break;
+      case "italic":
+        wrapSelection("*", "*", "");
+        break;
+      case "strike":
+        wrapSelection("~~", "~~", "");
+        break;
+      case "code": {
+        const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+        const fence = sel.includes("`") ? "``" : "`";
+        wrapSelection(fence, fence, "");
+        break;
+      }
+      case "codeblock":
+        insertCodeBlock();
+        break;
+      case "link":
+        insertLink();
+        break;
+      case "image":
+        if (uploadInput) uploadInput.click();
+        return;
+      case "ul":
+        toggleLines(/^(\s*)[-*+]\s+/, "- ", false);
+        break;
+      case "ol":
+        toggleLines(/^(\s*)\d+\.\s+/, "1. ", true);
+        break;
+      case "task":
+        toggleLines(/^(\s*)[-*+]\s+\[[ xX]\]\s+/, "- [ ] ", false);
+        break;
+      case "quote":
+        toggleLines(/^(\s*)>\s?/, "> ", false);
+        break;
+      case "table":
+        insertTable();
+        break;
+      case "hr":
+        insertHr();
+        break;
+    }
+    dirty = true;
+    schedule();
+    refreshTableTools();
+  };
+
   const insert = (text) => {
     const start = ta.selectionStart ?? ta.value.length;
     const end = ta.selectionEnd ?? start;
-    ta.setRangeText(text, start, end, "end");
-    ta.focus();
-    dirty = true;
-    schedule();
+    replaceRange(text, start, end);
+    ta.setSelectionRange(start + text.length, start + text.length);
+    refreshTableTools();
   };
 
   const upload = async (file) => {
@@ -334,14 +793,46 @@
   ta.addEventListener("input", () => {
     dirty = true;
     schedule();
+    refreshTableTools();
   });
 
   ta.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.shiftKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === "b" || k === "i" || k === "k") {
+        e.preventDefault();
+        format(k === "b" ? "bold" : k === "i" ? "italic" : "link");
+        return;
+      }
+    }
     if (e.key === "Tab") {
+      const info = tableAt(ta.selectionStart);
+      if (info) {
+        e.preventDefault();
+        tableTab(info, e.shiftKey);
+        return;
+      }
+      if (e.shiftKey || ta.selectionStart !== ta.selectionEnd) {
+        e.preventDefault();
+        indentLines(e.shiftKey);
+        return;
+      }
       e.preventDefault();
-      ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end");
-      dirty = true;
-      schedule();
+      const s = ta.selectionStart;
+      const en = ta.selectionEnd;
+      replaceRange("  ", s, en);
+      ta.setSelectionRange(s + 2, s + 2);
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const info = tableAt(ta.selectionStart);
+      if (info) {
+        e.preventDefault();
+        addTableRow(info, true);
+        return;
+      }
+      if (continueList()) e.preventDefault();
     }
   });
 
@@ -377,6 +868,56 @@
     });
   }
 
+  // 工具栏按钮用 mousedown 阻止抢焦点，保持 textarea 选区。
+  const keepFocus = (e) => {
+    if (e.target.closest && e.target.closest("button")) e.preventDefault();
+  };
+  if (toolbar) {
+    toolbar.addEventListener("mousedown", keepFocus);
+    toolbar.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-md]");
+      if (btn) format(btn.dataset.md);
+    });
+  }
+  if (tableTools) {
+    tableTools.addEventListener("mousedown", keepFocus);
+    tableTools.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-table]");
+      if (!btn || btn.disabled) return;
+      const info = tableAt(ta.selectionStart);
+      if (!info) return;
+      switch (btn.dataset.table) {
+        case "row-after":
+          addTableRow(info, true);
+          break;
+        case "row-before":
+          addTableRow(info, false);
+          break;
+        case "col-right":
+          addTableCol(info, "right");
+          break;
+        case "col-left":
+          addTableCol(info, "left");
+          break;
+        case "row-delete":
+          deleteTableRow(info);
+          break;
+        case "col-delete":
+          deleteTableCol(info);
+          break;
+        case "align":
+          cycleAlign(info);
+          break;
+      }
+      dirty = true;
+      schedule();
+      refreshTableTools();
+    });
+  }
+  ta.addEventListener("keyup", refreshTableTools);
+  ta.addEventListener("mouseup", refreshTableTools);
+  ta.addEventListener("select", refreshTableTools);
+
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -386,6 +927,7 @@
 
   setupPreview();
   renderPreview();
+  refreshTableTools();
   if (!markedReady) {
     window.addEventListener("load", () => {
       if (setupPreview()) renderPreview();

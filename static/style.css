@@ -678,6 +678,94 @@ h2 {
   text-decoration: underline;
 }
 
+.md-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.md-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.md-btn:hover {
+  background: var(--bg-soft);
+}
+
+.md-btn:active {
+  background: var(--border);
+}
+
+.md-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.md-btn:disabled:hover {
+  background: none;
+}
+
+.md-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 0.25rem;
+  background: var(--border);
+}
+
+.table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-bg);
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.table-tools[hidden] {
+  display: none;
+}
+
+.table-tools .table-label {
+  margin-right: 0.2rem;
+}
+
+.table-tools button {
+  padding: 0.15rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.table-tools button:hover {
+  background: var(--bg-soft);
+}
+
+.table-tools button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 #content {
   flex: 1;
   min-height: 58vh;
@@ -854,6 +942,14 @@ h2 {
 }
 
 @media (max-width: 860px) {
+  .md-btn {
+    height: 32px;
+    min-width: 34px;
+  }
+
+  .table-tools button {
+    padding: 0.3rem 0.5rem;
+  }
   .sidebar {
     position: fixed;
     top: 52px;
