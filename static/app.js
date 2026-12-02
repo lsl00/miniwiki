@@ -184,20 +184,10 @@
 
   const rewriteDocHref = (href, from) => {
     const d = docRef(from, href);
-    if (!d) return { href: safeHref(href) };
+    if (!d) return { href };
     const real = lookupID(d.id);
     if (real) return { href: pageHref(real, d.frag) };
     return { href: editHref(d.id), missing: true };
-  };
-
-  const safeHref = (href) => {
-    const h = String(href || "").trim();
-    return /^(?:javascript|vbscript|data):/i.test(h.replace(/[\u0000-\u0020]/g, "")) ? "#" : h;
-  };
-
-  const safeImg = (src) => {
-    const s = String(src || "").trim();
-    return /^data:image\//i.test(s) ? s : safeHref(s);
   };
 
   const splitWiki = (raw) => {
@@ -267,10 +257,6 @@
       headerIds: true,
       headerPrefix: "",
       renderer: {
-        // goldmark 默认转义原始 HTML，这里保持一致。
-        html(html) {
-          return esc(html);
-        },
         link(href, title, text) {
           const r = rewriteDocHref(href, pageID);
           const t = title ? ` title="${title}"` : "";
@@ -279,7 +265,7 @@
         },
         image(href, title, text) {
           const t = title ? ` title="${title}"` : "";
-          return `<img src="${esc(safeImg(href))}" alt="${text}"${t}>`;
+          return `<img src="${esc(href)}" alt="${text}"${t}>`;
         },
       },
       extensions: [wikiExtension],

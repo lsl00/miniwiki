@@ -153,9 +153,8 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy",
-			"default-src 'none'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self'; "+
-				"img-src 'self' data: https:; connect-src 'self'; form-action 'self'; "+
-				"base-uri 'none'; frame-ancestors 'none'")
+			// 完全放开内联脚本、内联样式、事件处理器与外部资源，仅保留防点击劫持。
+			"default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'none'")
 		ctx := context.WithValue(r.Context(), nonceKey, nonce)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

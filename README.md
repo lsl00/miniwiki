@@ -16,11 +16,14 @@
 - 新建或修改一级标题时，文件名自动跟随标题
 - 标题 + 正文全文搜索，结果带上下文与高亮
 - 图片粘贴、拖拽/选择附件上传
+- 支持内嵌 HTML（完全放开，见下方安全提示）
 - Markdown 编辑 + 前端实时预览（零请求），格式工具栏、快捷键、列表续行、表格工具
 - 浏览页自动生成文章目录（TOC），滚动时高亮当前小节
 - 深色 / 浅色模式，跟随系统并可手动切换
 - 响应式布局，手机浏览器可用
 - 单个二进制、可离线构建（已提交 `vendor/`）
+
+> ⚠️ **原始 HTML 已完全放开**：页面中的 `<script>`、事件处理器（如 `onclick`）、`javascript:` 链接和内联样式都会原样执行，CSP 也放开了内联脚本、内联样式与外部资源。请只打开和导入你完全信任的内容；如果远程部署且多人可写，任何能编辑页面的人都能在你的浏览器里执行任意 JS。
 
 ## 快速开始
 
@@ -165,8 +168,8 @@ data/
 | 路径遍历 | 页面 ID 逐段校验（拒绝 `..`、绝对路径、隐藏段、控制字符），并用 `filepath.Rel` + `EvalSymlinks` 确认最终路径在数据目录内 |
 | 符号链接逃逸 | 读写删前解析真实路径并重新校验；写入时对最近的已存在祖先目录做同样校验；扫描时跳过符号链接 |
 | 数据损坏 | 原子写入：同目录临时文件 → `fsync` → `rename`，并 fsync 目录；任何时刻磁盘上都是完整文件 |
-| XSS | goldmark 默认禁用原始 HTML（直接丢弃）；`javascript:`/`vbscript:`/`file:`/非图片 `data:` 链接被过滤；所有模板输出自动转义 |
-| 点击劫持 / 注入 | 每次请求生成 CSP nonce，`default-src 'none'`、`frame-ancestors 'none'`、`X-Frame-Options: DENY`、`nosniff` |
+| XSS | ⚠️ 原始 HTML、`javascript:`/`vbscript:` 链接与内联脚本**完全放开**（`html.WithUnsafe`）；这是有意为之，风险由内容作者承担。非 Markdown 输出仍由 `html/template` 自动转义 |
+| 点击劫持 / 注入 | `frame-ancestors 'none'`、`X-Frame-Options: DENY`、`nosniff`；CSP 的脚本/样式/连接等指令已放开 |
 | CSRF | 双提交 Cookie（`SameSite=Strict`）+ 表单 `_csrf` 字段或 `X-CSRF-Token` 头，所有非 GET 请求强制校验 |
 | 未授权访问 | `-auth` 启用 Basic 认证，恒定时间比较；未配置认证时拒绝监听非本机地址 |
 | 恶意上传 | 扩展名白名单 + 16 MiB 限制 + 图片文件头校验；响应使用固定 Content-Type、`nosniff`、`CSP: sandbox`，非图片强制 `attachment` |
@@ -220,7 +223,7 @@ go test -race ./...
 | 文件 | 覆盖内容 |
 | --- | --- |
 | `store_test.go` | 页面 ID 校验、路径遍历、符号链接逃逸、原子写、目录/标题、搜索、反向链接、附件校验、换行归一化 |
-| `render_test.go` | WikiLink 解析与别名、链接改写、缺失页面、代码块豁免、XSS 过滤、GFM 表格/任务列表 |
+| `render_test.go` | WikiLink 解析与别名、链接改写、缺失页面、代码块豁免、原始 HTML 透传、GFM 表格/任务列表 |
 | `server_test.go` | 创建/读取/删除、CSRF、Basic 认证、HTTP 层路径遍历、上传流程、CSP/安全头、404、首页回退、监听保护 |
 | `rename_test.go` | 相对路径计算、WikiLink/相对/路由/引用式链接改写、代码块豁免、移动后自身链接重算、存储层移动与冲突、HTTP 重命名流程 |
 | `title_test.go` | 一级标题提取、文件名 slug、保存时标题驱动重命名、冲突保留、首页豁免 |

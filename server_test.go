@@ -318,7 +318,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 	resp, _ := h.get("/view/index")
 	csp := resp.Header.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'none'", "script-src 'self' 'nonce-", "frame-ancestors 'none'"} {
+	for _, want := range []string{"default-src *", "'unsafe-inline'", "frame-ancestors 'none'"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("CSP 缺少 %q: %s", want, csp)
 		}

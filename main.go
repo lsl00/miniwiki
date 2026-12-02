@@ -53,6 +53,7 @@ func main() {
 		MaxHeaderBytes:    1 << 20,
 	}
 	log.Printf("MiniWiki: http://%s  (数据目录 %s)", *addr, store.Root)
+	log.Printf("警告: 原始 HTML 已完全放开，页面内的脚本会在浏览器中执行；只打开可信内容")
 	if *auth != "" && !isLoopbackAddr(*addr) {
 		log.Printf("提示: 认证凭据经明文 HTTP 传输，请使用 TLS 反向代理")
 	}

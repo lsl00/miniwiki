@@ -79,17 +79,20 @@ func TestDocLinkRewrite(t *testing.T) {
 	}
 }
 
-func TestXSSIsNeutralised(t *testing.T) {
+func TestRawHTMLIsFullyOpen(t *testing.T) {
 	src := "# 标题\n\n<script>alert(1)</script>\n\n" +
 		"<img src=x onerror=alert(1)>\n\n" +
 		"[点我](javascript:alert(1))\n\n" +
 		"<a href=\"javascript:alert(1)\">x</a>\n\n" +
 		"![图片](javascript:alert(1))\n"
 	html := renderFor(t, "", src)
-	for _, bad := range []string{"<script", "onerror=", "javascript:"} {
-		if strings.Contains(strings.ToLower(html), bad) {
-			t.Errorf("输出包含危险内容 %q: %s", bad, html)
+	for _, want := range []string{"<script>alert(1)</script>", "onerror=alert(1)", "javascript:"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("原始 HTML 未透传 %q: %s", want, html)
 		}
+	}
+	if strings.Contains(html, "raw HTML omitted") {
+		t.Errorf("原始 HTML 仍被丢弃: %s", html)
 	}
 }
 

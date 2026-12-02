@@ -12,6 +12,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
@@ -196,6 +197,8 @@ func (lr *LinkResolver) Doc(dest string) (href string, missing bool, ok bool) {
 func renderMarkdown(src []byte, lr *LinkResolver) string {
 	md := goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
+		// 完全放开原始 HTML（含内联脚本、事件处理器与 javascript: 链接）。
+		goldmark.WithRendererOptions(html.WithUnsafe()),
 		goldmark.WithParserOptions(
 			parser.WithAutoHeadingID(),
 			// 优先级需低于内置链接解析器（200），才能优先识别 [[...]]。
