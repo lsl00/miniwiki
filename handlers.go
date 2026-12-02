@@ -1,10 +1,11 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,13 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -24,10 +28,6 @@ const (
 	csrfCookie = "mw_csrf"
 	maxBody    = maxUpload + (4 << 20)
 )
-
-type ctxKey int
-
-const nonceKey ctxKey = iota
 
 type Server struct {
 	store *Store
@@ -40,7 +40,6 @@ type Base struct {
 	Current string
 	Tree    []*TreeNode
 	CSRF    string
-	Nonce   string
 	Query   string
 }
 
@@ -57,6 +56,7 @@ type editPage struct {
 	ID      string
 	Content string
 	IsNew   bool
+	Version string
 }
 
 type searchPage struct {
@@ -84,7 +84,7 @@ func NewServer(store *Store, auth string) (*Server, error) {
 		"fmtTime": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
 	}
 	s := &Server{store: store, auth: auth, tmpl: map[string]*template.Template{}}
-	for _, page := range []string{"view", "edit", "search", "home", "error", "rename"} {
+	for _, page := range []string{"view", "edit", "search", "home", "error", "rename", "activity"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -107,6 +107,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /rename/{path...}", s.handleRenameForm)
 	mux.HandleFunc("POST /rename", s.handleRename)
 	mux.HandleFunc("GET /search", s.handleSearch)
+	mux.HandleFunc("GET /activity", s.handleActivity)
+	mux.HandleFunc("GET /api/page-info", s.handlePageInfo)
 	mux.HandleFunc("GET /files/{path...}", s.handleFile)
 	mux.HandleFunc("POST /save", s.handleSave)
 	mux.HandleFunc("POST /delete", s.handleDelete)
@@ -147,7 +149,6 @@ func limitBody(next http.Handler) http.Handler {
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		nonce := newNonce()
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
@@ -155,22 +156,8 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy",
 			// 完全放开内联脚本、内联样式、事件处理器与外部资源，仅保留防点击劫持。
 			"default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'none'")
-		ctx := context.WithValue(r.Context(), nonceKey, nonce)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r)
 	})
-}
-
-func newNonce() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "miniwiki"
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func nonceFrom(r *http.Request) string {
-	v, _ := r.Context().Value(nonceKey).(string)
-	return v
 }
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {
@@ -306,7 +293,6 @@ func (s *Server) base(w http.ResponseWriter, r *http.Request, snap *Snapshot, ti
 		Current: current,
 		Tree:    tree,
 		CSRF:    s.csrfToken(w, r),
-		Nonce:   nonceFrom(r),
 	}
 }
 
@@ -364,18 +350,14 @@ func (s *Server) handleView(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "页面路径不合法")
 		return
 	}
-	lookup := newLinkResolver(snap.Pages, id)
-	p, ok := snap.Pages[id]
-	if !ok {
-		if real, found := lookup.lookup(id); found {
-			p, id, ok = snap.Pages[real], real, true
-		}
-	}
-	if !ok {
+	p := snap.page(id)
+	if p == nil {
 		s.fail(w, r, http.StatusNotFound, "页面不存在："+id, id)
 		return
 	}
-	html := renderMarkdown(p.Text, newLinkResolver(snap.Pages, id))
+	lr := *snap.resolver
+	lr.current = p.ID
+	html := renderMarkdown(p.Text, &lr)
 	notice := ""
 	switch r.URL.Query().Get("rename") {
 	case "conflict":
@@ -384,10 +366,10 @@ func (s *Server) handleView(w http.ResponseWriter, r *http.Request) {
 		notice = "自动重命名失败，已保留原文件名。"
 	}
 	s.render(w, http.StatusOK, "view", viewPage{
-		Base:      s.base(w, r, snap, p.Title, id),
+		Base:      s.base(w, r, snap, p.Title, p.ID),
 		Page:      p,
 		HTML:      template.HTML(html),
-		Backlinks: snap.Backlinks(id),
+		Backlinks: snap.Backlinks(p.ID),
 		Notice:    notice,
 	})
 }
@@ -403,23 +385,21 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "页面路径不合法")
 		return
 	}
-	p, ok := snap.Pages[id]
-	if !ok {
-		if real, found := newLinkResolver(snap.Pages, id).lookup(id); found {
-			p, id, ok = snap.Pages[real], real, true
-		}
-	}
-	content := ""
-	if ok {
-		content = string(p.Text)
-	} else {
+	p := snap.page(id)
+	isNew := p == nil
+	if isNew {
 		p = &Page{ID: id, Title: extractTitle(id, nil)}
 	}
+	version := "new"
+	if !isNew {
+		version = fmt.Sprintf("%x", sha256.Sum256(p.Text))
+	}
 	s.render(w, http.StatusOK, "edit", editPage{
-		Base:    s.base(w, r, snap, p.Title, id),
-		ID:      id,
-		Content: content,
-		IsNew:   !ok,
+		Base:    s.base(w, r, snap, p.Title, p.ID),
+		ID:      p.ID,
+		Content: string(p.Text),
+		IsNew:   isNew,
+		Version: version,
 	})
 }
 
@@ -445,19 +425,20 @@ func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
 
 	target := renameTarget(cid, snap.Pages[cid], content)
 	if target == "" {
-		http.Redirect(w, r, pageHref(cid, ""), http.StatusSeeOther)
+		redirectSaved(w, r, cid, "")
 		return
 	}
 
-	// 快照取自写盘前：换成刚保存的正文，链接改写才不会用旧内容覆盖新内容。
-	// 复制一份 Page，避免改动 Store 缓存中被其他请求共享的指针。
-	if p := snap.Pages[cid]; p != nil {
-		cp := *p
-		cp.Text = []byte(content)
-		snap.Pages[cid] = &cp
+	// 链接改写沿用旧标题解析链接，并使用刚保存的正文。
+	// 快照的页面映射与存储缓存共享，改写前复制映射。
+	pages := maps.Clone(snap.Pages)
+	page := &Page{ID: cid, Text: []byte(content)}
+	if old := pages[cid]; old != nil {
+		page.Title = old.Title
 	} else {
-		snap.Pages[cid] = &Page{ID: cid, Title: extractTitle(cid, []byte(content)), Text: []byte(content)}
+		page.Title = extractTitle(cid, page.Text)
 	}
+	pages[cid] = page
 
 	moved, err := s.store.Rename(cid, target)
 	if err != nil {
@@ -466,13 +447,31 @@ func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
 			code = "conflict"
 		}
 		log.Printf("自动重命名 %s -> %s: %v", cid, target, err)
-		http.Redirect(w, r, pageHref(cid, "")+"?rename="+code, http.StatusSeeOther)
+		redirectSaved(w, r, cid, code)
 		return
 	}
-	if err := rewriteAllLinks(s.store, snap, cid, moved); err != nil {
+	if err := rewriteAllLinks(s.store, pages, cid, moved); err != nil {
 		log.Printf("自动重命名成功，但部分链接更新失败: %v", err)
 	}
-	http.Redirect(w, r, pageHref(moved, ""), http.StatusSeeOther)
+	redirectSaved(w, r, moved, "")
+}
+
+// Only acknowledge a draft once the content has been written.
+func redirectSaved(w http.ResponseWriter, r *http.Request, id, rename string) {
+	q := url.Values{}
+	if rename != "" {
+		q.Set("rename", rename)
+	}
+	if token := r.PostForm.Get("draft"); len(token) == 32 {
+		if _, err := hex.DecodeString(token); err == nil {
+			q.Set("savedDraft", token)
+		}
+	}
+	href := pageHref(id, "")
+	if len(q) > 0 {
+		href += "?" + q.Encode()
+	}
+	http.Redirect(w, r, href, http.StatusSeeOther)
 }
 
 // renameTarget 判断保存后文件名是否应跟随一级标题。
@@ -529,13 +528,8 @@ func (s *Server) handleRenameForm(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "页面路径不合法")
 		return
 	}
-	p, ok := snap.Pages[id]
-	if !ok {
-		if real, found := newLinkResolver(snap.Pages, id).lookup(id); found {
-			p, ok = snap.Pages[real], true
-		}
-	}
-	if !ok {
+	p := snap.page(id)
+	if p == nil {
 		s.fail(w, r, http.StatusNotFound, "页面不存在："+id, id)
 		return
 	}
@@ -561,16 +555,12 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "页面路径不合法")
 		return
 	}
-	p, ok := snap.Pages[oldID]
-	if !ok {
-		if real, found := newLinkResolver(snap.Pages, oldID).lookup(oldID); found {
-			oldID, p, ok = real, snap.Pages[real], true
-		}
-	}
-	if !ok {
+	p := snap.page(oldID)
+	if p == nil {
 		s.fail(w, r, http.StatusNotFound, "页面不存在："+oldID)
 		return
 	}
+	oldID = p.ID
 
 	to := strings.TrimSpace(r.FormValue("to"))
 	newID, err := cleanID(to)
@@ -582,7 +572,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, pageHref(oldID, ""), http.StatusSeeOther)
 		return
 	}
-	if real, found := newLinkResolver(snap.Pages, oldID).lookup(newID); found && real != oldID {
+	if real, found := snap.resolver.lookup(newID); found && real != oldID {
 		s.renderRename(w, r, snap, p, to, http.StatusConflict, "目标页面已存在："+real)
 		return
 	}
@@ -592,7 +582,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 		s.renderRename(w, r, snap, p, to, errStatus(err), errText(err))
 		return
 	}
-	if err := rewriteAllLinks(s.store, snap, oldID, moved); err != nil {
+	if err := rewriteAllLinks(s.store, snap.Pages, oldID, moved); err != nil {
 		log.Printf("重命名成功，但部分链接更新失败: %v", err)
 	}
 	http.Redirect(w, r, pageHref(moved, ""), http.StatusSeeOther)
@@ -645,7 +635,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	href := fileHref(name)
 	alt := strings.NewReplacer("]", "", ")", "", "[", "", "(", "").Replace(name)
 	markdown := "![" + alt + "](" + href + ")"
-	if ctype, ok := allowedFiles[strings.ToLower(extOf(name))]; ok && !strings.HasPrefix(ctype, "image/") {
+	if ctype, ok := allowedFiles[strings.ToLower(filepath.Ext(name))]; ok && !strings.HasPrefix(ctype, "image/") {
 		markdown = "[" + alt + "](" + href + ")"
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -691,13 +681,6 @@ func normalizeContent(s string) string {
 		s += "\n"
 	}
 	return s
-}
-
-func extOf(name string) string {
-	if i := strings.LastIndexByte(name, '.'); i >= 0 {
-		return name[i:]
-	}
-	return ""
 }
 
 func errStatus(err error) int {

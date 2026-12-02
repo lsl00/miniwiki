@@ -21,6 +21,7 @@ import (
 var refParser = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(
+		parser.WithAutoHeadingID(),
 		parser.WithInlineParsers(util.Prioritized(&wikiParser{mark: true}, 100)),
 	),
 ).Parser()
@@ -124,6 +125,7 @@ func docRef(from, dest string) (id, frag string, ok bool) {
 // LinkResolver 在“全部页面”的上下文中解析链接。
 type LinkResolver struct {
 	current string
+	pages   map[string]*Page
 	ids     map[string]string   // 小写 ID -> 真实 ID
 	bases   map[string][]string // 小写文件名 -> 页面 ID
 	titles  map[string][]string // 小写标题 -> 页面 ID
@@ -132,12 +134,16 @@ type LinkResolver struct {
 func newLinkResolver(pages map[string]*Page, current string) *LinkResolver {
 	lr := &LinkResolver{
 		current: current,
+		pages:   pages,
 		ids:     make(map[string]string, len(pages)),
 		bases:   make(map[string][]string, len(pages)),
 		titles:  make(map[string][]string, len(pages)),
 	}
 	for id, p := range pages {
-		lr.ids[strings.ToLower(id)] = id
+		key := strings.ToLower(id)
+		if old := lr.ids[key]; old == "" || id < old {
+			lr.ids[key] = id
+		}
 		b := strings.ToLower(path.Base(id))
 		lr.bases[b] = append(lr.bases[b], id)
 		if t := strings.ToLower(strings.TrimSpace(p.Title)); t != "" {
@@ -154,6 +160,9 @@ func (lr *LinkResolver) lookup(id string) (string, bool) {
 	}
 	if id == "" {
 		return "", false
+	}
+	if _, ok := lr.pages[id]; ok {
+		return id, true
 	}
 	real, ok := lr.ids[strings.ToLower(id)]
 	return real, ok
@@ -288,7 +297,11 @@ func (p *wikiParser) Parse(parent ast.Node, block text.Reader, pc parser.Context
 		if id, found := p.lr.wikiTarget(p.lr.current, ref); found {
 			link.Destination = []byte(pageHref(id, frag))
 		} else {
-			link.Destination = []byte(editHref(guessedID(p.lr.current, ref)))
+			id, err := guessedID(p.lr.current, ref)
+			if err != nil {
+				id = "new-page"
+			}
+			link.Destination = []byte(editHref(id))
 			link.SetAttributeString("class", []byte("missing"))
 		}
 	}
@@ -319,11 +332,7 @@ func (t *docLinkTransformer) Transform(doc *ast.Document, reader text.Reader, pc
 }
 
 // guessedID 为尚不存在的 WikiLink 猜测一个可创建的页面 ID。
-func guessedID(from, ref string) string {
+func guessedID(from, ref string) (string, error) {
 	ref = strings.ReplaceAll(ref, "\\", "/")
-	cand := path.Join(path.Dir(from), ref)
-	if id, err := cleanID(cand); err == nil {
-		return id
-	}
-	return "new-page"
+	return cleanID(path.Join(path.Dir(from), ref))
 }

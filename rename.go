@@ -21,10 +21,10 @@ var (
 
 // rewriteAllLinks 在页面移动后更新全站链接。
 // oldID 为原页面 ID，newID 为新页面 ID；被移动页面自身的相对链接会被重新计算。
-func rewriteAllLinks(st *Store, snap *Snapshot, oldID, newID string) error {
-	lr := newLinkResolver(snap.Pages, "")
+func rewriteAllLinks(st *Store, pages map[string]*Page, oldID, newID string) error {
+	lr := newLinkResolver(pages, "")
 	var firstErr error
-	for _, p := range snap.Pages {
+	for _, p := range pages {
 		newSource, destID := p.ID, p.ID
 		if p.ID == oldID {
 			newSource, destID = newID, newID

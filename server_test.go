@@ -11,8 +11,11 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type harness struct {
@@ -359,6 +362,73 @@ func TestHomeFallback(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/view/alpha" {
 		t.Errorf("首页回退 = %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestActivity(t *testing.T) {
+	h := newHarness(t, "")
+	write(t, h.store, "notes/a", "# Alpha\n\n[[未写#第一节|别名]] [[未写]] [[index]]\n")
+	write(t, h.store, "notes/b", "# Beta\n\n[[未写]] [[另一页]] `[[代码示例]]`\n")
+	for i, id := range []string{"index", "notes/a", "notes/b"} {
+		stamp := time.Unix(int64(i+1), 0)
+		if err := os.Chtimes(filepath.Join(h.store.Root, id+".md"), stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, body := h.get("/activity")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("activity 状态 = %d", resp.StatusCode)
+	}
+	_, content, _ := strings.Cut(body, `<main class="content">`)
+	recent, wanted, _ := strings.Cut(content, `<h2 id="wanted-heading">`)
+	if a, b := strings.Index(recent, ">Alpha</a>"), strings.Index(recent, ">Beta</a>"); b < 0 || a <= b {
+		t.Errorf("最近修改应按文件修改时间倒序：%s", recent)
+	}
+	first, second := strings.Index(wanted, ">notes/未写</a>"), strings.Index(wanted, ">notes/另一页</a>")
+	if first < 0 || second <= first || !strings.Contains(wanted, "2 篇页面引用") ||
+		!strings.Contains(wanted, ">Alpha</a>") || !strings.Contains(wanted, ">Beta</a>") ||
+		strings.Contains(wanted, "代码示例") || strings.Contains(wanted, "/edit/index") {
+		t.Errorf("待写页应按引用来源数排序，每个来源只统计一次：%s", wanted)
+	}
+	write(t, h.store, "notes/未写", "# 已写完\n")
+	_, body = h.get("/activity")
+	if strings.Contains(body, ">notes/未写</a>") {
+		t.Error("创建页面后应从待写榜移除")
+	}
+}
+
+func TestPageInfo(t *testing.T) {
+	h := newHarness(t, "")
+	write(t, h.store, "notes/ref", "# 备份指南\n\n页面摘要。\n\n## 恢复\n\n第一节说明。\n\n## 恢复\n\n第二节说明。\n\n<script>rawHTML()</script>\n\n## 下一节\n\n后续说明。\n")
+	resp, body := h.get("/api/page-info?" + url.Values{"from": {"notes/a"}, "ref": {"备份指南"}}.Encode())
+	var outline pageInfo
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &outline) != nil ||
+		len(outline.Headings) != 4 || outline.Headings[2].ID != "恢复-1" {
+		t.Fatalf("章节补全 = %d %s", resp.StatusCode, body)
+	}
+	resp, body = h.get("/api/page-info?" + url.Values{"p": {"notes/ref"}, "section": {"恢复-1"}}.Encode())
+	var preview pageInfo
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &preview) != nil ||
+		preview.Title != "恢复" || preview.Excerpt != "第二节说明。" {
+		t.Errorf("章节预览 = %d %s", resp.StatusCode, body)
+	}
+	resp, body = h.get("/api/page-info?p=notes/ref")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "页面摘要。") || strings.Contains(body, "rawHTML()") {
+		t.Errorf("首页预览 = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestDraftSaveAcknowledgement(t *testing.T) {
+	h := newHarness(t, "")
+	token := h.warmup()
+	draft := "0123456789abcdef0123456789abcdef"
+	resp, _ := h.post("/save", url.Values{"p": {"notes/draft"}, "content": {"# Finished\n"}, "draft": {draft}}, token)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/view/notes/Finished?savedDraft="+draft {
+		t.Errorf("保存并改名后应确认草稿，得到 %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, _ = h.post("/save", url.Values{"p": {"../invalid"}, "content": {"# Failed\n"}, "draft": {draft}}, token)
+	if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
+		t.Errorf("保存失败时不应确认草稿，得到 %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 

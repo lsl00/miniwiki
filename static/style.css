@@ -194,6 +194,30 @@ a:hover {
   text-transform: uppercase;
 }
 
+.activity-link {
+  display: block;
+  margin-bottom: 0.75rem;
+  padding: 0.45rem 0.5rem;
+  border-radius: 6px;
+}
+
+.activity-link:hover {
+  background: var(--bg-soft);
+}
+
+.activity section + section {
+  margin-top: 2rem;
+}
+
+.activity-list > li {
+  margin-bottom: 0.55rem;
+  overflow-wrap: anywhere;
+}
+
+.activity-sources {
+  margin-top: 0.3rem;
+}
+
 .content {
   display: flex;
   flex: 1;
@@ -398,6 +422,26 @@ h2 {
   border-radius: 0 6px 6px 0;
   background: var(--accent-bg);
   font-size: 0.88rem;
+}
+
+.wiki-link-preview {
+  position: fixed;
+  z-index: 30;
+  width: max-content;
+  max-width: min(24rem, calc(100vw - 16px));
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 18px #0002;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.wiki-link-preview p {
+  margin: 0.3rem 0 0;
 }
 
 .actions {
@@ -648,6 +692,34 @@ h2 {
   align-items: start;
 }
 
+.draft-notice p {
+  margin: 0 0 0.5rem;
+}
+
+.draft-notice details {
+  margin-bottom: 0.6rem;
+}
+
+.draft-versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.draft-versions textarea {
+  display: block;
+  width: 100%;
+  min-height: 8rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 0.85rem var(--mono);
+  resize: vertical;
+}
+
 .pane {
   display: flex;
   flex-direction: column;
@@ -779,6 +851,46 @@ h2 {
   line-height: 1.6;
   resize: vertical;
   tab-size: 2;
+}
+
+.editor-input {
+  position: relative;
+  display: flex;
+  flex: 1;
+}
+
+.wiki-options {
+  position: absolute;
+  z-index: 2;
+  top: 0.4rem;
+  right: 0.4rem;
+  width: min(18rem, 65%);
+  max-height: 15rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 4px 15px #0002;
+  list-style: none;
+}
+
+.wiki-options li {
+  padding: 0.3rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.wiki-options li:hover,
+.wiki-options [aria-selected="true"] {
+  background: var(--accent-bg);
+}
+
+.wiki-options small {
+  display: block;
+  color: var(--muted);
 }
 
 .preview {

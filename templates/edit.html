@@ -8,9 +8,25 @@
       <button class="btn primary" type="submit" form="editor-form">保存<span class="kbd">Ctrl+S</span></button>
     </div>
   </div>
-  <form id="editor-form" method="post" action="/save" data-page="{{.ID}}">
+  <form id="editor-form" method="post" action="/save" data-page="{{.ID}}" data-version="{{.Version}}">
     <input type="hidden" name="p" value="{{.ID}}">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <input type="hidden" name="draft" value="">
+    <p class="notice" id="draft-status" role="status" hidden>浏览器无法保留本地草稿。</p>
+    <section class="notice draft-notice" id="draft-notice" hidden>
+      <p id="draft-message"></p>
+      <details id="draft-compare">
+        <summary>对照正文与草稿</summary>
+        <div class="draft-versions">
+          <label>当前正文<textarea id="draft-original" readonly></textarea></label>
+          <label>本地草稿<textarea id="draft-copy" readonly></textarea></label>
+        </div>
+      </details>
+      <div class="actions">
+        <button type="button" class="btn" id="draft-restore">恢复草稿</button>
+        <button type="button" class="btn" id="draft-discard">丢弃草稿</button>
+      </div>
+    </section>
     <div class="editor-panes">
       <div class="pane">
         <div class="pane-head">
@@ -44,7 +60,11 @@
           <button type="button" data-table="col-delete" title="删除当前列">−列</button>
           <button type="button" data-table="align" title="切换当前列对齐方式">对齐</button>
         </div>
-        <textarea id="content" name="content" spellcheck="false" autocomplete="off">{{.Content}}</textarea>
+        <div class="editor-input">
+          <textarea id="content" name="content" aria-label="Markdown 正文" aria-autocomplete="list" aria-controls="wiki-options" spellcheck="false" autocomplete="off">
+{{.Content}}</textarea>
+          <ul id="wiki-options" class="wiki-options" role="listbox" aria-label="Wiki 链接补全" hidden></ul>
+        </div>
       </div>
       <div class="pane">
         <div class="pane-head"><span>预览</span></div>
@@ -53,5 +73,5 @@
     </div>
   </form>
 </div>
-<script src="/static/marked.min.js" defer nonce="{{.Nonce}}"></script>
+<script src="/static/marked.min.js" defer></script>
 {{end}}

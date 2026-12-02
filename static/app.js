@@ -66,6 +66,8 @@
 
   // ---------- 文章目录（浏览页） ----------
   initTOC();
+  initLinkPreviews();
+  clearSavedDraft();
 
   // ---------- 编辑器 ----------
   const form = $("#editor-form");
@@ -76,7 +78,8 @@
   const uploadInput = $("#file-input");
   const toolbar = $("#md-toolbar");
   const tableTools = $("#table-tools");
-  const pageID = form.dataset.page || "";
+  const pageID = form.dataset.page;
+  const original = ta.value;
   let dirty = false;
   let timer = 0;
 
@@ -97,15 +100,18 @@
     const byID = new Map();
     const bases = new Map();
     const titles = new Map();
+    const pages = new Map();
     document.querySelectorAll("#sidebar a[data-page-id]").forEach((a) => {
       const id = a.dataset.pageId;
       if (!id) return;
-      byID.set(id.toLowerCase(), id);
+      const key = id.toLowerCase();
+      if (!byID.has(key) || id < byID.get(key)) byID.set(key, id);
       push(bases, id.split("/").pop().toLowerCase(), id);
-      const title = (a.dataset.pageTitle || "").trim().toLowerCase();
-      if (title) push(titles, title, id);
+      const title = a.dataset.pageTitle.trim();
+      pages.set(id, title);
+      if (title) push(titles, title.toLowerCase(), id);
     });
-    pageIndex = { byID, bases, titles };
+    pageIndex = { byID, bases, titles, pages };
     return pageIndex;
   };
 
@@ -147,8 +153,9 @@
   const editHref = (id) => "/edit/" + encodePath(id);
 
   const lookupID = (id) => {
-    const key = String(id || "").trim().replace(/\.md$/i, "").toLowerCase();
-    return key ? getIndex().byID.get(key) || null : null;
+    id = id.trim().replace(/\.md$/i, "");
+    const { pages, byID } = getIndex();
+    return pages.has(id) ? id : byID.get(id.toLowerCase());
   };
 
   // 与服务端 docRef 保持一致：只处理 .md 相对链接和 /view/、/edit/ 路由。
@@ -304,8 +311,6 @@
       ta.setRangeText(text, start, end, "end");
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    dirty = true;
-    schedule();
   };
 
   const selectedLineRange = () => {
@@ -743,8 +748,6 @@
         insertHr();
         break;
     }
-    dirty = true;
-    schedule();
     refreshTableTools();
   };
 
@@ -776,13 +779,17 @@
     }
   };
 
+  const draft = initDraft();
+  const completion = initCompletion();
   ta.addEventListener("input", () => {
-    dirty = true;
+    dirty = ta.value !== original;
     schedule();
     refreshTableTools();
+    draft.schedule();
   });
 
   ta.addEventListener("keydown", (e) => {
+    if (e.isComposing || completion.handleKey(e)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.shiftKey && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -823,7 +830,12 @@
   });
 
   form.addEventListener("submit", () => {
+    draft.submit();
     dirty = false;
+  });
+
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) dirty = ta.value !== original;
   });
 
   window.addEventListener("beforeunload", (e) => {
@@ -895,8 +907,6 @@
           cycleAlign(info);
           break;
       }
-      dirty = true;
-      schedule();
       refreshTableTools();
     });
   }
@@ -918,6 +928,304 @@
     window.addEventListener("load", () => {
       if (setupPreview()) renderPreview();
     });
+  }
+
+  // ---------- WikiLink 补全 ----------
+  function initCompletion() {
+    const list = $("#wiki-options");
+    let request;
+    let timer;
+    let active = 0;
+    let composing = false;
+
+    const close = () => {
+      clearTimeout(timer);
+      request?.abort();
+      list.hidden = true;
+      ta.removeAttribute("aria-activedescendant");
+    };
+
+    const select = (index) => {
+      active = index;
+      Array.from(list.children).forEach((item, i) => item.setAttribute("aria-selected", String(i === index)));
+      const item = list.children[index];
+      ta.setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    };
+
+    const update = () => {
+      close();
+      const cursor = ta.selectionStart;
+      if (composing || cursor !== ta.selectionEnd) return;
+      const before = ta.value.slice(ta.value.lastIndexOf("\n", cursor - 1) + 1, cursor);
+      const match = /\[\[([^\[\]|\n]*)$/.exec(before);
+      if (!match || (match.index > 0 && before[match.index - 1] === "\\")) return;
+      const [, ref, fragment] = /^([^#]*)(?:#(.*))?$/.exec(match[1]);
+      const after = /^(?:([^\[\]\n]*)\]\]|\])/.exec(ta.value.slice(cursor));
+      const suffix = after?.[1] || "";
+      const label = suffix.includes("|") ? suffix.slice(suffix.indexOf("|")) : "";
+      const start = cursor - match[1].length;
+      const end = cursor + (after?.[0].length || 0);
+
+      const show = (items) => {
+        if (!items.length) return;
+        list.replaceChildren(...items.map(({ title, detail, target }, i) => {
+          const item = document.createElement("li");
+          item.id = `wiki-option-${i}`;
+          item.setAttribute("role", "option");
+          const main = document.createElement("span");
+          main.textContent = title;
+          const path = document.createElement("small");
+          path.textContent = detail;
+          item.append(main, path);
+          item.addEventListener("mousedown", (e) => e.preventDefault());
+          item.addEventListener("click", () => {
+            replaceRange(target + label + "]]", start, end);
+            if (fragment === undefined) {
+              const next = start + target.length;
+              ta.setSelectionRange(next, next);
+            }
+            close();
+          });
+          return item;
+        }));
+        list.hidden = false;
+        select(0);
+      };
+
+      if (fragment === undefined) {
+        const query = ref.trim().toLowerCase();
+        const items = [];
+        for (const [id, title] of getIndex().pages) {
+          if (/[\[\]]/.test(id)) continue;
+          const keys = [id.toLowerCase(), title.toLowerCase()];
+          const score = keys.includes(query) ? 0 : keys.some((key) => key.startsWith(query)) ? 1 :
+            keys.some((key) => key.includes(query)) ? 2 : 3;
+          if (score < 3) items.push({ title, detail: id, target: id, score });
+        }
+        items.sort((a, b) => a.score - b.score || a.detail.localeCompare(b.detail));
+        show(items.slice(0, 8));
+      } else if (ref.trim()) {
+        const query = fragment.trim().toLowerCase();
+        const params = new URLSearchParams({ from: pageID, ref: ref.trim() });
+        const controller = new AbortController();
+        request = controller;
+        timer = setTimeout(async () => {
+          try {
+            const res = await fetch("/api/page-info?" + params, { signal: controller.signal });
+            if (!res.ok) return;
+            const { headings = [] } = await res.json();
+            if (!controller.signal.aborted && ta.selectionStart === cursor && ta.selectionEnd === cursor) {
+              show(headings.filter(({ id, title }) => !/[\[\]|]/.test(id) &&
+                (id.toLowerCase().includes(query) || title.toLowerCase().includes(query)))
+                .slice(0, 8).map(({ id, title }) => ({ title, detail: "#" + id, target: ref + "#" + id })));
+            }
+          } catch {
+            // 建议不可用时仍可直接输入链接。
+          }
+        }, 120);
+      }
+    };
+
+    ta.addEventListener("input", update);
+    ta.addEventListener("compositionstart", () => { composing = true; close(); });
+    ta.addEventListener("compositionend", () => { composing = false; update(); });
+    ta.addEventListener("blur", close);
+    ta.addEventListener("pointerdown", close);
+    return {
+      handleKey(e) {
+        if (e.key === "Escape") close();
+        if (list.hidden || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          const count = list.children.length;
+          select((active + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
+        } else if (e.key === "Enter" || e.key === "Tab") {
+          list.children[active].click();
+        } else {
+          if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(e.key)) close();
+          return false;
+        }
+        e.preventDefault();
+        return true;
+      },
+    };
+  }
+
+  // ---------- 本地草稿 ----------
+  function readDraft(key) {
+    try {
+      return JSON.parse(localStorage.getItem(key));
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSavedDraft() {
+    const url = new URL(location.href);
+    const token = url.searchParams.get("savedDraft");
+    if (!token) return;
+    try {
+      const pending = JSON.parse(sessionStorage.getItem("mw-submitted-draft"));
+      if (pending?.token !== token) return;
+      if (readDraft(pending.key)?.token === token) localStorage.removeItem(pending.key);
+      sessionStorage.removeItem("mw-submitted-draft");
+      url.searchParams.delete("savedDraft");
+      history.replaceState(history.state, "", url);
+    } catch {
+      // 浏览器可能禁用本地存储。
+    }
+  }
+
+  function initDraft() {
+    const key = "mw-draft:" + pageID;
+    const version = form.dataset.version;
+    const notice = $("#draft-notice");
+    const status = $("#draft-status");
+    const saved = readDraft(key);
+    let written;
+    let timer;
+
+    const remove = (record) => {
+      try {
+        if (record && readDraft(key)?.token === record.token) localStorage.removeItem(key);
+      } catch {
+        // 本地存储不可用。
+      }
+    };
+
+    const persist = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (ta.value === original) {
+        remove(written);
+        written = undefined;
+        return;
+      }
+      if (written?.text === ta.value && readDraft(key)?.token === written.token) return;
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      const record = { token, version, text: ta.value };
+      try {
+        localStorage.setItem(key, JSON.stringify(record));
+        written = record;
+        status.hidden = true;
+      } catch {
+        status.hidden = false;
+      }
+    };
+
+    if (typeof saved?.text === "string" && saved.text !== original) {
+      const changed = saved.version !== version;
+      $("#draft-message").textContent = changed ? "正文已有改动，恢复前可对照本地草稿。" : "找到未保存的本地草稿。";
+      $("#draft-original").value = original;
+      $("#draft-copy").value = saved.text;
+      $("#draft-compare").open = changed;
+      notice.hidden = false;
+      $("#draft-restore").addEventListener("click", () => {
+        notice.hidden = true;
+        replaceRange(saved.text, 0, ta.value.length);
+        persist();
+      });
+      $("#draft-discard").addEventListener("click", () => {
+        remove(saved);
+        notice.hidden = true;
+      });
+    } else {
+      remove(saved);
+    }
+
+    window.addEventListener("pagehide", () => { if (timer) persist(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && timer) persist();
+    });
+    return {
+      schedule() {
+        clearTimeout(timer);
+        timer = setTimeout(persist, 250);
+      },
+      submit() {
+        persist();
+        form.elements.draft.value = "";
+        if (written?.text !== ta.value) return;
+        try {
+          sessionStorage.setItem("mw-submitted-draft", JSON.stringify({ key, token: written.token }));
+          form.elements.draft.value = written.token;
+        } catch {
+          // 保留草稿供下次打开编辑器时恢复。
+        }
+      },
+    };
+  }
+
+  // ---------- 阅读页链接预览 ----------
+  function initLinkPreviews() {
+    const article = $(".view-page .markdown-body");
+    if (!article) return;
+    const tooltip = document.createElement("div");
+    tooltip.id = "wiki-link-preview";
+    tooltip.className = "wiki-link-preview";
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.hidden = true;
+    document.body.append(tooltip);
+    let target;
+    let timer;
+    let request;
+
+    const close = () => {
+      clearTimeout(timer);
+      request?.abort();
+      if (target?.getAttribute("aria-describedby") === tooltip.id) target.removeAttribute("aria-describedby");
+      target = undefined;
+      tooltip.hidden = true;
+    };
+
+    const show = (e) => {
+      const link = e.target.closest("a[href]");
+      if (!link || link === target) return;
+      close();
+      const url = new URL(link.href, location.href);
+      if (url.origin !== location.origin || !url.pathname.startsWith("/view/")) return;
+      let params;
+      try {
+        params = new URLSearchParams({ p: decodeURIComponent(url.pathname.slice(6)), section: decodeURIComponent(url.hash.slice(1)) });
+      } catch {
+        return;
+      }
+      target = link;
+      const controller = new AbortController();
+      request = controller;
+      timer = setTimeout(async () => {
+        try {
+          const res = await fetch("/api/page-info?" + params, { signal: controller.signal });
+          if (!res.ok) return;
+          const { title, excerpt } = await res.json();
+          if (controller.signal.aborted) return;
+          const heading = document.createElement("strong");
+          heading.textContent = title;
+          tooltip.replaceChildren(heading);
+          if (excerpt) {
+            const text = document.createElement("p");
+            text.textContent = excerpt;
+            tooltip.append(text);
+          }
+          tooltip.hidden = false;
+          const rect = link.getBoundingClientRect();
+          const { offsetWidth: width, offsetHeight: height } = tooltip;
+          tooltip.style.left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - width - 8)) + "px";
+          tooltip.style.top = Math.max(8, rect.bottom + height + 12 < window.innerHeight ? rect.bottom + 6 : rect.top - height - 6) + "px";
+          if (!link.hasAttribute("aria-describedby")) link.setAttribute("aria-describedby", tooltip.id);
+        } catch {
+          // 预览失败时链接仍可直接打开。
+        }
+      }, 300);
+    };
+
+    article.addEventListener("pointerover", (e) => { if (e.pointerType !== "touch") show(e); });
+    article.addEventListener("pointerout", (e) => { if (target?.contains(e.target) && !target.contains(e.relatedTarget)) close(); });
+    article.addEventListener("focusin", show);
+    article.addEventListener("focusout", close);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    window.addEventListener("scroll", close, { passive: true });
   }
 
   // ---------- 文章目录 ----------

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .Title}}{{.Title}} · {{end}}MiniWiki</title>
 <link rel="stylesheet" href="/static/style.css">
-<script nonce="{{.Nonce}}">
+<script>
 try{var t=localStorage.getItem("mw-theme");if(t==="light"||t==="dark"){document.documentElement.dataset.theme=t}}catch(e){}
 </script>
 </head>
@@ -21,6 +21,7 @@ try{var t=localStorage.getItem("mw-theme");if(t==="light"||t==="dark"){document.
 </header>
 <div class="shell">
   <nav class="sidebar" id="sidebar" aria-label="目录">
+    <a class="activity-link" href="/activity">页面动态</a>
     <div class="sidebar-head">目录</div>
     {{template "tree" .}}
   </nav>

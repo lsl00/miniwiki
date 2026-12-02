@@ -1,0 +1,28 @@
+{{define "content"}}
+<div class="page activity">
+  <h1>页面动态</h1>
+  <section aria-labelledby="recent-heading">
+    <h2 id="recent-heading">最近修改</h2>
+    {{if .Recent}}
+    <ul class="activity-list">
+      {{range .Recent}}<li><a href="/view/{{.ID}}">{{.Title}}</a> <span class="meta">{{.ID}}.md · {{fmtTime .Mod}}</span></li>{{end}}
+    </ul>
+    {{else}}<p>还没有页面。</p>{{end}}
+  </section>
+  <section aria-labelledby="wanted-heading">
+    <h2 id="wanted-heading">待写页面榜</h2>
+    {{if .Wanted}}
+    <ol class="activity-list">
+      {{range .Wanted}}
+      <li>
+        <a href="/edit/{{.ID}}">{{.ID}}</a> <span class="meta">{{len .Sources}} 篇页面引用</span>
+        <ul class="activity-sources">
+          {{range .Sources}}<li><a href="/view/{{.ID}}">{{.Title}}</a> <span class="meta">{{.ID}}.md</span></li>{{end}}
+        </ul>
+      </li>
+      {{end}}
+    </ol>
+    {{else}}<p>暂无指向待创建页面的 WikiLink。</p>{{end}}
+  </section>
+</div>
+{{end}}

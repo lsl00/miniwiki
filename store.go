@@ -76,8 +76,9 @@ type TreeNode struct {
 
 // Snapshot 是某一时刻整个 Wiki 的只读视图，可安全并发使用。
 type Snapshot struct {
-	Pages map[string]*Page
-	Links map[string][]string // 目标页面 ID -> 来源页面 ID（去重、排序）
+	Pages    map[string]*Page
+	Links    map[string][]string // 目标页面 ID -> 来源页面 ID（去重、排序）
+	resolver *LinkResolver
 }
 
 // Store 以本地目录为唯一数据源，保存 Markdown 文件与附件。
@@ -119,18 +120,12 @@ func cleanID(id string) (string, error) {
 	if strings.HasPrefix(id, "/") {
 		return "", ErrInvalidPath
 	}
-	segs := strings.Split(id, "/")
-	out := make([]string, 0, len(segs))
-	for _, s := range segs {
-		if s == "" || s == "." || s == ".." {
-			return "", ErrInvalidPath
-		}
+	for _, s := range strings.Split(id, "/") {
 		if !validSegment(s) {
 			return "", ErrInvalidPath
 		}
-		out = append(out, s)
 	}
-	return strings.Join(out, "/"), nil
+	return id, nil
 }
 
 func validSegment(s string) bool {
@@ -401,7 +396,7 @@ func (s *Store) Snapshot() (*Snapshot, error) {
 			return nil
 		}
 		id := strings.TrimSuffix(filepath.ToSlash(rel), filepath.Ext(name))
-		if !validIDPath(id) {
+		if _, err := cleanID(id); err != nil {
 			return nil
 		}
 		info, err := d.Info()
@@ -416,14 +411,15 @@ func (s *Store) Snapshot() (*Snapshot, error) {
 		if err != nil || len(b) > maxPageSize {
 			return nil
 		}
+		docLinks, wikiLinks := extractLinks(id, b)
 		next[id] = &Page{
 			ID:        id,
 			Title:     extractTitle(id, b),
 			Text:      b,
 			Mod:       info.ModTime(),
 			Size:      info.Size(),
-			DocLinks:  extractDocLinks(id, b),
-			WikiLinks: extractWikiLinks(b),
+			DocLinks:  docLinks,
+			WikiLinks: wikiLinks,
 		}
 		return nil
 	})
@@ -432,11 +428,6 @@ func (s *Store) Snapshot() (*Snapshot, error) {
 	}
 	s.pages = next
 	return newSnapshot(next), nil
-}
-
-func validIDPath(id string) bool {
-	_, err := cleanID(id)
-	return err == nil
 }
 
 func newSnapshot(pages map[string]*Page) *Snapshot {
@@ -468,7 +459,15 @@ func newSnapshot(pages map[string]*Page) *Snapshot {
 	for k := range links {
 		sort.Strings(links[k])
 	}
-	return &Snapshot{Pages: pages, Links: links}
+	return &Snapshot{Pages: pages, Links: links, resolver: lr}
+}
+
+func (sn *Snapshot) page(id string) *Page {
+	if p := sn.Pages[id]; p != nil {
+		return p
+	}
+	id, _ = sn.resolver.lookup(id)
+	return sn.Pages[id]
 }
 
 func (sn *Snapshot) Backlinks(id string) []*Page {
@@ -485,23 +484,20 @@ func (sn *Snapshot) Backlinks(id string) []*Page {
 }
 
 func (sn *Snapshot) FirstPageID() string {
-	ids := make([]string, 0, len(sn.Pages))
+	first := ""
 	for id := range sn.Pages {
-		ids = append(ids, id)
+		if first == "" || id < first {
+			first = id
+		}
 	}
-	sort.Strings(ids)
-	if len(ids) == 0 {
-		return ""
-	}
-	return ids[0]
+	return first
 }
 
 // HomePageID 依次尝试 index / home / readme，找不到则退化为字典序第一页。
 func (sn *Snapshot) HomePageID() string {
-	lr := newLinkResolver(sn.Pages, "")
 	for _, c := range []string{"index", "home", "readme"} {
-		if id, ok := lr.lookup(c); ok {
-			return id
+		if p := sn.page(c); p != nil {
+			return p.ID
 		}
 	}
 	return sn.FirstPageID()
@@ -614,6 +610,9 @@ func nodeText(n ast.Node, src []byte) string {
 		switch v := c.(type) {
 		case *ast.Text:
 			b.Write(v.Value(src))
+			if v.SoftLineBreak() || v.HardLineBreak() {
+				b.WriteByte(' ')
+			}
 		case *ast.String:
 			b.Write(v.Value)
 		case *ast.AutoLink:
@@ -642,39 +641,21 @@ func slugTitle(title string) string {
 	return s
 }
 
-func extractDocLinks(from string, src []byte) []string {
-	var out []string
+func extractLinks(from string, src []byte) (docs, wiki []string) {
 	doc := refParser.Parse(text.NewReader(src))
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if entering {
-			if l, ok := n.(*ast.Link); ok {
-				if _, isWiki := wikiRef(l); isWiki {
-					return ast.WalkContinue, nil
-				}
-				if id, _, ok := docRef(from, string(l.Destination)); ok {
-					out = append(out, id)
-				}
-			}
+		l, ok := n.(*ast.Link)
+		if !entering || !ok {
+			return ast.WalkContinue, nil
+		}
+		if ref, isWiki := wikiRef(l); isWiki {
+			wiki = append(wiki, ref)
+		} else if id, _, ok := docRef(from, string(l.Destination)); ok {
+			docs = append(docs, id)
 		}
 		return ast.WalkContinue, nil
 	})
-	return out
-}
-
-func extractWikiLinks(src []byte) []string {
-	var out []string
-	doc := refParser.Parse(text.NewReader(src))
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if entering {
-			if l, ok := n.(*ast.Link); ok {
-				if ref, isWiki := wikiRef(l); isWiki {
-					out = append(out, ref)
-				}
-			}
-		}
-		return ast.WalkContinue, nil
-	})
-	return out
+	return docs, wiki
 }
 
 // ---------- 搜索 ----------
